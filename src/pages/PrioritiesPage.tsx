@@ -14,8 +14,47 @@ import {
 import { useAppContext } from "../contexts/AppContext";
 import { Button } from "../components/shared/Button";
 import { deriveEnergyLabel, ENERGY_COLORS, ENERGY_LABEL_TEXT } from "../services/defaults";
-import type { Priority, Category } from "../types";
+import type { Priority, Category, PrioritySchedule, DayOfWeek } from "../types";
 import styles from "./PrioritiesPage.module.css";
+
+const DAY_LABELS: { day: DayOfWeek; short: string }[] = [
+  { day: 0, short: "Sun" },
+  { day: 1, short: "Mon" },
+  { day: 2, short: "Tue" },
+  { day: 3, short: "Wed" },
+  { day: 4, short: "Thu" },
+  { day: 5, short: "Fri" },
+  { day: 6, short: "Sat" },
+];
+
+function minutesToTimeStr(minutes: number): string {
+  const h = Math.floor(minutes / 60)
+    .toString()
+    .padStart(2, "0");
+  const m = (minutes % 60).toString().padStart(2, "0");
+  return `${h}:${m}`;
+}
+
+function timeStrToMinutes(str: string): number {
+  const [h = "0", m = "0"] = str.split(":");
+  return parseInt(h, 10) * 60 + parseInt(m, 10);
+}
+
+function formatScheduleSummary(schedule: PrioritySchedule): string {
+  if (schedule.type === "single") return "Single occurrence";
+  if (schedule.days.length === 0) return "Recurring (no days set)";
+  const dayNames = schedule.days
+    .slice()
+    .sort((a, b) => a - b)
+    .map((d) => DAY_LABELS.find((l) => l.day === d)?.short ?? "")
+    .join(", ");
+  const h = Math.floor(schedule.startMinute / 60);
+  const m = schedule.startMinute % 60;
+  const ampm = h < 12 ? "AM" : "PM";
+  const hour = h === 0 ? 12 : h > 12 ? h - 12 : h;
+  const timeStr = `${hour}:${m.toString().padStart(2, "0")} ${ampm}`;
+  return `Recurring · ${dayNames} · ${timeStr} · ${schedule.durationMinutes}min`;
+}
 
 // ─── Energy Delta Editor ─────────────────────────────────────────────────────
 
@@ -57,8 +96,18 @@ function EnergyEditor({ value, onChange }: EnergyEditorProps) {
 interface PriorityFormProps {
   categoryId: string | null;
   categories: Category[];
-  initial?: { name: string; energyDelta: number; categoryId: string | null };
-  onSave: (name: string, energyDelta: number, categoryId: string | null) => void;
+  initial?: {
+    name: string;
+    energyDelta: number;
+    categoryId: string | null;
+    schedule: PrioritySchedule;
+  };
+  onSave: (
+    name: string,
+    energyDelta: number,
+    categoryId: string | null,
+    schedule: PrioritySchedule,
+  ) => void;
   onCancel: () => void;
 }
 
@@ -66,12 +115,28 @@ function PriorityForm({ categoryId, categories, initial, onSave, onCancel }: Pri
   const [name, setName] = useState(initial?.name ?? "");
   const [energyDelta, setEnergyDelta] = useState(initial?.energyDelta ?? 0);
   const [catId, setCatId] = useState<string | null>(initial?.categoryId ?? categoryId);
+  const [scheduleType, setScheduleType] = useState<"single" | "recurring">(
+    initial?.schedule.type ?? "single",
+  );
+  const [days, setDays] = useState<DayOfWeek[]>(initial?.schedule.days ?? []);
+  const [startMinute, setStartMinute] = useState(initial?.schedule.startMinute ?? 480);
+  const [durationMinutes, setDurationMinutes] = useState(initial?.schedule.durationMinutes ?? 60);
+
+  function toggleDay(day: DayOfWeek) {
+    setDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]));
+  }
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = name.trim();
     if (!trimmed) return;
-    onSave(trimmed, energyDelta, catId);
+    const schedule: PrioritySchedule = {
+      type: scheduleType,
+      days: scheduleType === "recurring" ? days : [],
+      startMinute,
+      durationMinutes,
+    };
+    onSave(trimmed, energyDelta, catId, schedule);
   }
 
   return (
@@ -102,6 +167,72 @@ function PriorityForm({ categoryId, categories, initial, onSave, onCancel }: Pri
         )}
       </div>
       <EnergyEditor value={energyDelta} onChange={setEnergyDelta} />
+
+      {/* Schedule */}
+      <div className={styles.scheduleSection}>
+        <div className={styles.scheduleTypeRow}>
+          <label className={styles.scheduleRadio}>
+            <input
+              type="radio"
+              name="scheduleType"
+              value="single"
+              checked={scheduleType === "single"}
+              onChange={() => setScheduleType("single")}
+            />
+            Single occurrence
+          </label>
+          <label className={styles.scheduleRadio}>
+            <input
+              type="radio"
+              name="scheduleType"
+              value="recurring"
+              checked={scheduleType === "recurring"}
+              onChange={() => setScheduleType("recurring")}
+            />
+            Recurring
+          </label>
+        </div>
+
+        {scheduleType === "recurring" && (
+          <div className={styles.recurringOptions}>
+            <div className={styles.dayPicker}>
+              {DAY_LABELS.map(({ day, short }) => (
+                <button
+                  key={day}
+                  type="button"
+                  className={`${styles.dayBtn} ${days.includes(day) ? styles.dayBtnActive : ""}`}
+                  onClick={() => toggleDay(day)}
+                >
+                  {short}
+                </button>
+              ))}
+            </div>
+            <div className={styles.timeRow}>
+              <label className={styles.timeLabel}>Start time</label>
+              <input
+                type="time"
+                className={styles.timeInput}
+                value={minutesToTimeStr(startMinute)}
+                onChange={(e) => setStartMinute(timeStrToMinutes(e.target.value))}
+                step={900}
+              />
+              <label className={styles.timeLabel}>Duration</label>
+              <select
+                className={styles.select}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+              >
+                {[15, 30, 45, 60, 90, 120, 150, 180, 240, 300, 360, 480].map((d) => (
+                  <option key={d} value={d}>
+                    {d < 60 ? `${d}m` : `${d / 60}h${d % 60 ? ` ${d % 60}m` : ""}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
+      </div>
+
       <div className={styles.formActions}>
         <Button type="submit" size="sm" disabled={!name.trim()}>
           <FontAwesomeIcon icon={faCheck} />
@@ -127,7 +258,12 @@ interface PriorityRowProps {
   onEdit: () => void;
   isEditing: boolean;
   onCancelEdit: () => void;
-  onSaveEdit: (name: string, energyDelta: number, categoryId: string | null) => void;
+  onSaveEdit: (
+    name: string,
+    energyDelta: number,
+    categoryId: string | null,
+    schedule: PrioritySchedule,
+  ) => void;
   onDelete: () => void;
   onMove: (direction: "up" | "down") => void;
 }
@@ -157,6 +293,7 @@ function PriorityRow({
             name: priority.name,
             energyDelta: priority.energyDelta,
             categoryId: priority.categoryId,
+            schedule: priority.schedule,
           }}
           onSave={onSaveEdit}
           onCancel={onCancelEdit}
@@ -174,6 +311,7 @@ function PriorityRow({
           {priority.energyDelta > 0 ? "+" : ""}
           {priority.energyDelta} &nbsp;·&nbsp; {labelText}
         </span>
+        <span className={styles.scheduleChip}>{formatScheduleSummary(priority.schedule)}</span>
       </div>
       <div className={styles.priorityActions}>
         <button
@@ -217,12 +355,18 @@ interface CategorySectionProps {
   priorities: Priority[];
   allCategories: Category[];
   profileId: string;
-  onAddPriority: (name: string, energyDelta: number, categoryId: string | null) => void;
+  onAddPriority: (
+    name: string,
+    energyDelta: number,
+    categoryId: string | null,
+    schedule: PrioritySchedule,
+  ) => void;
   onUpdatePriority: (
     priorityId: string,
     name: string,
     energyDelta: number,
     categoryId: string | null,
+    schedule: PrioritySchedule,
   ) => void;
   onDeletePriority: (priorityId: string) => void;
   onMovePriority: (priorityId: string, categoryId: string | null, direction: "up" | "down") => void;
@@ -336,8 +480,8 @@ function CategorySection({
             isEditing={editingPriorityId === pr.id}
             onEdit={() => setEditingPriorityId(pr.id)}
             onCancelEdit={() => setEditingPriorityId(null)}
-            onSaveEdit={(name, energyDelta, categoryId) => {
-              onUpdatePriority(pr.id, name, energyDelta, categoryId);
+            onSaveEdit={(name, energyDelta, categoryId, schedule) => {
+              onUpdatePriority(pr.id, name, energyDelta, categoryId, schedule);
               setEditingPriorityId(null);
             }}
             onDelete={() => {
@@ -354,8 +498,8 @@ function CategorySection({
             <PriorityForm
               categoryId={category?.id ?? null}
               categories={allCategories}
-              onSave={(name, energyDelta, categoryId) => {
-                onAddPriority(name, energyDelta, categoryId);
+              onSave={(name, energyDelta, categoryId, schedule) => {
+                onAddPriority(name, energyDelta, categoryId, schedule);
                 setAddingPriority(false);
               }}
               onCancel={() => setAddingPriority(false)}
@@ -438,16 +582,17 @@ export function PrioritiesPage() {
               priorities={catPriorities}
               allCategories={profile.categories}
               profileId={profile.id}
-              onAddPriority={(name, energyDelta, categoryId) =>
+              onAddPriority={(name, energyDelta, categoryId, schedule) =>
                 profileActorRef.send({
                   type: "ADD_PRIORITY",
                   profileId: profile.id,
                   name,
                   energyDelta,
                   categoryId,
+                  schedule,
                 })
               }
-              onUpdatePriority={(priorityId, name, energyDelta, categoryId) =>
+              onUpdatePriority={(priorityId, name, energyDelta, categoryId, schedule) =>
                 profileActorRef.send({
                   type: "UPDATE_PRIORITY",
                   profileId: profile.id,
@@ -455,6 +600,7 @@ export function PrioritiesPage() {
                   name,
                   energyDelta,
                   categoryId,
+                  schedule,
                 })
               }
               onDeletePriority={(priorityId) =>
@@ -498,16 +644,17 @@ export function PrioritiesPage() {
             priorities={uncategorized}
             allCategories={profile.categories}
             profileId={profile.id}
-            onAddPriority={(name, energyDelta, categoryId) =>
+            onAddPriority={(name, energyDelta, categoryId, schedule) =>
               profileActorRef.send({
                 type: "ADD_PRIORITY",
                 profileId: profile.id,
                 name,
                 energyDelta,
                 categoryId,
+                schedule,
               })
             }
-            onUpdatePriority={(priorityId, name, energyDelta, categoryId) =>
+            onUpdatePriority={(priorityId, name, energyDelta, categoryId, schedule) =>
               profileActorRef.send({
                 type: "UPDATE_PRIORITY",
                 profileId: profile.id,
@@ -515,6 +662,7 @@ export function PrioritiesPage() {
                 name,
                 energyDelta,
                 categoryId,
+                schedule,
               })
             }
             onDeletePriority={(priorityId) =>

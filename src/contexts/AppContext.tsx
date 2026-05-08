@@ -2,10 +2,12 @@ import { createContext, useContext } from "react";
 import type { ActorRefFrom } from "xstate";
 import type { appMachine } from "../machines/appMachine";
 import type { profileMachine } from "../machines/profileMachine";
+import type { scenarioMachine } from "../machines/scenarioMachine";
 
 export interface AppContextValue {
   appActorRef: ActorRefFrom<typeof appMachine>;
   profileActorRef: ActorRefFrom<typeof profileMachine>;
+  scenarioActorRef: ActorRefFrom<typeof scenarioMachine>;
 }
 
 export const AppContext = createContext<AppContextValue | null>(null);

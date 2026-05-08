@@ -1,7 +1,7 @@
 import type { AppData } from "../types";
 
 const STORAGE_KEY = "personal-priorities-data";
-const CURRENT_VERSION = 1;
+const CURRENT_VERSION = 2;
 
 export const DEFAULT_APP_DATA: AppData = {
   version: CURRENT_VERSION,
@@ -46,7 +46,25 @@ function isAppData(value: unknown): value is AppData {
 function migrate(data: AppData): AppData {
   let current = data;
 
-  // Future migrations: add `if (current.version < N)` blocks here
+  // v1 → v2: add schedule field to all priorities
+  if (current.version < 2) {
+    current = {
+      ...current,
+      version: 2,
+      profiles: current.profiles.map((profile) => ({
+        ...profile,
+        priorities: profile.priorities.map((priority) => ({
+          ...priority,
+          schedule: (priority as Record<string, unknown>)["schedule"] ?? {
+            type: "single" as const,
+            days: [],
+            startMinute: 480,
+            durationMinutes: 60,
+          },
+        })),
+      })),
+    };
+  }
 
   return { ...current, version: CURRENT_VERSION };
 }

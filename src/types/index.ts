@@ -18,6 +18,18 @@ export interface Category {
   order: number;
 }
 
+export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday
+
+export interface PrioritySchedule {
+  type: "single" | "recurring";
+  /** Days of the week this recurs on. Only meaningful when type is "recurring". */
+  days: DayOfWeek[];
+  /** Minutes from midnight (0–1439). Used as the starting time when auto-inserting. */
+  startMinute: number;
+  /** Duration in minutes for auto-inserted time blocks. */
+  durationMinutes: number;
+}
+
 export interface Priority {
   id: string;
   name: string;
@@ -27,6 +39,7 @@ export interface Priority {
   energyLabel: "very-draining" | "draining" | "neutral" | "restoring" | "very-restoring";
   order: number;
   isPreloaded: boolean; // preloaded defaults can be renamed/deleted but flagged
+  schedule: PrioritySchedule;
 }
 
 export interface Scenario {

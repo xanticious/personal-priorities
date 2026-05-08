@@ -78,12 +78,15 @@ export function ProfileOverviewPage() {
             </div>
           </button>
 
-          <button className={`${styles.actionCard} ${styles.comingSoon}`} disabled>
+          <button
+            className={styles.actionCard}
+            onClick={() => appActorRef.send({ type: "GO_TO_SCENARIOS" })}
+          >
             <FontAwesomeIcon icon={faCalendarWeek} className={styles.actionIcon} />
             <div>
               <h3 className={styles.actionTitle}>Weekly Scenarios</h3>
               <p className={styles.actionDesc}>
-                Build and simulate weekly time blocks. Coming in Phase 2.
+                Build and simulate weekly time blocks with an energy curve.
               </p>
             </div>
           </button>

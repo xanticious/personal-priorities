@@ -101,6 +101,7 @@ export function createDefaultProfile(name: string): Profile {
         energyLabel: deriveEnergyLabel(p.energyDelta),
         order: priorityOrder++,
         isPreloaded: true,
+        schedule: { type: "single", days: [], startMinute: 480, durationMinutes: 60 },
       });
     });
   });

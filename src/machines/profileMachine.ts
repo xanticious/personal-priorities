@@ -1,5 +1,5 @@
 import { setup, assign } from "xstate";
-import type { Profile, Priority } from "../types";
+import type { Profile, Priority, PrioritySchedule, Scenario, TimeBlock } from "../types";
 import { loadAppData } from "../services/storage";
 import { createDefaultProfile, deriveEnergyLabel } from "../services/defaults";
 
@@ -23,6 +23,7 @@ type ProfileMachineEvent =
       name: string;
       categoryId: string | null;
       energyDelta: number;
+      schedule: PrioritySchedule;
     }
   | {
       type: "UPDATE_PRIORITY";
@@ -31,6 +32,7 @@ type ProfileMachineEvent =
       name: string;
       energyDelta: number;
       categoryId: string | null;
+      schedule: PrioritySchedule;
     }
   | { type: "DELETE_PRIORITY"; profileId: string; priorityId: string }
   | {
@@ -47,7 +49,43 @@ type ProfileMachineEvent =
       categoryId: string;
       name: string;
     }
-  | { type: "DELETE_CATEGORY"; profileId: string; categoryId: string };
+  | { type: "DELETE_CATEGORY"; profileId: string; categoryId: string }
+  | {
+      type: "CREATE_SCENARIO";
+      profileId: string;
+      name: string;
+      description: string;
+      scenarioType: "actual" | "desired";
+    }
+  | {
+      type: "UPDATE_SCENARIO";
+      profileId: string;
+      scenarioId: string;
+      name: string;
+      description: string;
+      scenarioType: "actual" | "desired";
+      startingEnergy: number;
+    }
+  | { type: "DELETE_SCENARIO"; profileId: string; scenarioId: string }
+  | {
+      type: "ADD_TIME_BLOCK";
+      profileId: string;
+      scenarioId: string;
+      priorityId: string;
+      day: TimeBlock["day"];
+      startMinute: number;
+      durationMinutes: number;
+    }
+  | {
+      type: "UPDATE_TIME_BLOCK";
+      profileId: string;
+      scenarioId: string;
+      timeBlockId: string;
+      day: TimeBlock["day"];
+      startMinute: number;
+      durationMinutes: number;
+    }
+  | { type: "DELETE_TIME_BLOCK"; profileId: string; scenarioId: string; timeBlockId: string };
 
 function updateProfile(
   profiles: Profile[],
@@ -129,6 +167,7 @@ export const profileMachine = setup({
                   energyLabel: deriveEnergyLabel(event.energyDelta),
                   order: getMaxPriorityOrder(p) + 1,
                   isPreloaded: false,
+                  schedule: event.schedule,
                 };
                 return { ...p, priorities: [...p.priorities, newPriority] };
               }),
@@ -148,6 +187,7 @@ export const profileMachine = setup({
                         energyDelta: event.energyDelta,
                         energyLabel: deriveEnergyLabel(event.energyDelta),
                         categoryId: event.categoryId,
+                        schedule: event.schedule,
                       }
                     : pr,
                 ),
@@ -233,6 +273,137 @@ export const profileMachine = setup({
                 categories: p.categories.filter((c) => c.id !== event.categoryId),
                 priorities: p.priorities.map((pr) =>
                   pr.categoryId === event.categoryId ? { ...pr, categoryId: null } : pr,
+                ),
+              })),
+          }),
+        },
+
+        CREATE_SCENARIO: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => {
+                const recurringBlocks: TimeBlock[] = [];
+                for (const priority of p.priorities) {
+                  if (priority.schedule.type === "recurring") {
+                    for (const day of priority.schedule.days) {
+                      recurringBlocks.push({
+                        id: generateId(),
+                        priorityId: priority.id,
+                        day: day as TimeBlock["day"],
+                        startMinute: priority.schedule.startMinute,
+                        durationMinutes: priority.schedule.durationMinutes,
+                      });
+                    }
+                  }
+                }
+                const newScenario: Scenario = {
+                  id: generateId(),
+                  name: event.name,
+                  description: event.description,
+                  type: event.scenarioType,
+                  startingEnergy: 80,
+                  timeBlocks: recurringBlocks,
+                  createdAt: new Date().toISOString(),
+                };
+                return { ...p, scenarios: [...p.scenarios, newScenario] };
+              }),
+          }),
+        },
+
+        UPDATE_SCENARIO: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => ({
+                ...p,
+                scenarios: p.scenarios.map((s) =>
+                  s.id === event.scenarioId
+                    ? {
+                        ...s,
+                        name: event.name,
+                        description: event.description,
+                        type: event.scenarioType,
+                        startingEnergy: event.startingEnergy,
+                      }
+                    : s,
+                ),
+              })),
+          }),
+        },
+
+        DELETE_SCENARIO: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => ({
+                ...p,
+                scenarios: p.scenarios.filter((s) => s.id !== event.scenarioId),
+              })),
+          }),
+        },
+
+        ADD_TIME_BLOCK: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => ({
+                ...p,
+                scenarios: p.scenarios.map((s) =>
+                  s.id === event.scenarioId
+                    ? {
+                        ...s,
+                        timeBlocks: [
+                          ...s.timeBlocks,
+                          {
+                            id: generateId(),
+                            priorityId: event.priorityId,
+                            day: event.day,
+                            startMinute: event.startMinute,
+                            durationMinutes: event.durationMinutes,
+                          } satisfies TimeBlock,
+                        ],
+                      }
+                    : s,
+                ),
+              })),
+          }),
+        },
+
+        UPDATE_TIME_BLOCK: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => ({
+                ...p,
+                scenarios: p.scenarios.map((s) =>
+                  s.id === event.scenarioId
+                    ? {
+                        ...s,
+                        timeBlocks: s.timeBlocks.map((tb) =>
+                          tb.id === event.timeBlockId
+                            ? {
+                                ...tb,
+                                day: event.day,
+                                startMinute: event.startMinute,
+                                durationMinutes: event.durationMinutes,
+                              }
+                            : tb,
+                        ),
+                      }
+                    : s,
+                ),
+              })),
+          }),
+        },
+
+        DELETE_TIME_BLOCK: {
+          actions: assign({
+            profiles: ({ context, event }) =>
+              updateProfile(context.profiles, event.profileId, (p) => ({
+                ...p,
+                scenarios: p.scenarios.map((s) =>
+                  s.id === event.scenarioId
+                    ? {
+                        ...s,
+                        timeBlocks: s.timeBlocks.filter((tb) => tb.id !== event.timeBlockId),
+                      }
+                    : s,
                 ),
               })),
           }),
