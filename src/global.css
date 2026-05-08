@@ -1,5 +1,5 @@
 /* Google Fonts */
-@import url("https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400..700;1,400..700&family=Inter:wght@300..700&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300..700&family=Lato:wght@300;400;700&family=JetBrains+Mono:wght@300..700&family=Fira+Code:wght@300..700&display=swap");
+@import url('https://fonts.googleapis.com/css2?family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400..700;1,400..700&family=Inter:wght@300..700&family=Roboto:wght@300;400;500;700&family=Open+Sans:wght@300..700&family=Lato:wght@300;400;700&family=JetBrains+Mono:wght@300..700&family=Fira+Code:wght@300..700&display=swap');
 
 *,
 *::before,
@@ -10,6 +10,33 @@
 :root {
   font-size: 16px;
   color-scheme: dark;
+
+  /* Colors */
+  --color-primary: #6c3beb;
+  --color-primary-hover: #7c4ff5;
+  --color-amber: #f59e0b;
+  --color-success: #10b981;
+  --color-danger: #f43f5e;
+
+  /* Surfaces */
+  --color-surface: #1a1a24;
+  --color-surface-2: #22223a;
+  --color-surface-3: #2d2d48;
+
+  /* Text */
+  --color-text: #e8e8f0;
+  --color-text-muted: #9898b8;
+
+  /* Border */
+  --color-border: #2e2e4a;
+
+  /* Radii */
+  --radius: 12px;
+  --radius-sm: 8px;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
 }
 
 body {
@@ -17,7 +44,7 @@ body {
   padding: 0;
   background: #0f0f13;
   color: #e8e8f0;
-  font-family: "Inter", sans-serif;
+  font-family: 'Inter', sans-serif;
   line-height: 1.6;
 }
 
