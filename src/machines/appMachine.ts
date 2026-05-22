@@ -1,60 +1,33 @@
 import { setup } from "xstate";
 
-export type AppView = "home" | "createProfile" | "profileOverview" | "priorities" | "scenario";
+export type AppView = "home" | "eventTypes" | "simulation";
 
-interface AppMachineContext {
-  currentView: AppView;
-}
-
-type AppMachineEvent =
-  | { type: "GO_CREATE_PROFILE" }
-  | { type: "CANCEL_CREATE_PROFILE" }
-  | { type: "PROFILE_CREATED" }
-  | { type: "SELECT_PROFILE" }
-  | { type: "GO_TO_PRIORITIES" }
-  | { type: "BACK_TO_PROFILE_OVERVIEW" }
-  | { type: "BACK_TO_HOME" }
-  | { type: "GO_TO_SCENARIOS" };
+type AppMachineEvent = { type: "GO_EVENT_TYPES" } | { type: "GO_SIMULATION" } | { type: "GO_HOME" };
 
 export const appMachine = setup({
   types: {
-    context: {} as AppMachineContext,
     events: {} as AppMachineEvent,
   },
 }).createMachine({
   id: "app",
   initial: "home",
-  context: {
-    currentView: "home",
-  },
   states: {
     home: {
       on: {
-        GO_CREATE_PROFILE: { target: "createProfile" },
-        SELECT_PROFILE: { target: "profileOverview" },
+        GO_EVENT_TYPES: { target: "eventTypes" },
+        GO_SIMULATION: { target: "simulation" },
       },
     },
-    createProfile: {
+    eventTypes: {
       on: {
-        CANCEL_CREATE_PROFILE: { target: "home" },
-        PROFILE_CREATED: { target: "profileOverview" },
+        GO_HOME: { target: "home" },
+        GO_SIMULATION: { target: "simulation" },
       },
     },
-    profileOverview: {
+    simulation: {
       on: {
-        GO_TO_PRIORITIES: { target: "priorities" },
-        GO_TO_SCENARIOS: { target: "scenario" },
-        BACK_TO_HOME: { target: "home" },
-      },
-    },
-    priorities: {
-      on: {
-        BACK_TO_PROFILE_OVERVIEW: { target: "profileOverview" },
-      },
-    },
-    scenario: {
-      on: {
-        BACK_TO_PROFILE_OVERVIEW: { target: "profileOverview" },
+        GO_HOME: { target: "home" },
+        GO_EVENT_TYPES: { target: "eventTypes" },
       },
     },
   },

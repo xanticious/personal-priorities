@@ -1,112 +1,93 @@
-import type { Scenario, Priority } from "../types";
+/**
+ * Energy curve weighting and cross-dimension modifier functions.
+ * Each curve redistributes the per-slot energy delta over the event duration
+ * while preserving the total effect (weights average to 1.0).
+ */
 
-/** Total 15-minute slots in a 7-day week */
-export const TOTAL_SLOTS = 672; // 7 * 24 * 4
+import type { TimeCurve, EnergyDimension } from "../types";
 
-/** Number of slots per day */
-export const SLOTS_PER_DAY = 96; // 24 * 4
-
-const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
-
-export interface EnergyPoint {
-  /** Slot index 0–671 */
-  slot: number;
-  /** Energy value 0–100 */
-  energy: number;
-  /** Human-readable label (e.g. "Mon 6am") */
-  label: string;
-}
+/** Slots per 15-minute increment in a full year (365 * 96). */
+export const SLOTS_PER_DAY = 96; // 24 hours × 4 slots/hour
+export const TOTAL_YEAR_SLOTS = 365 * SLOTS_PER_DAY; // 35,040
 
 /**
- * Simulate a 7-day energy curve for a scenario.
- * Returns one data point per hour (168 points).
+ * Compute the curve weight for a single time slot within an event.
+ * @param curve - The effect curve type
+ * @param slotIndex - Index of this slot within the event (0-based)
+ * @param totalSlots - Total number of slots in the event
+ * @returns Weight factor (average is 1.0 for linear; other curves redistribute)
  */
-export function simulateEnergy(scenario: Scenario, priorities: Priority[]): EnergyPoint[] {
-  const deltas = new Float64Array(TOTAL_SLOTS);
-  const priorityMap = new Map(priorities.map((p) => [p.id, p]));
+export function curveWeight(curve: TimeCurve, slotIndex: number, totalSlots: number): number {
+  if (totalSlots <= 0) return 1;
+  const n = totalSlots;
+  const i = slotIndex;
 
-  for (const block of scenario.timeBlocks) {
-    const priority = priorityMap.get(block.priorityId);
-    if (!priority) continue;
+  switch (curve) {
+    case "burst":
+      // All effect delivered in slot 0
+      return i === 0 ? n : 0;
 
-    const startSlot = block.day * SLOTS_PER_DAY + Math.floor(block.startMinute / 15);
-    const numSlots = Math.ceil(block.durationMinutes / 15);
-    // Energy delta is per hour; convert to per 15-min slot
-    const deltaPerSlot = (priority.energyDelta / 60) * 15;
+    case "linear":
+      // Even distribution
+      return 1;
 
-    for (let i = 0; i < numSlots; i++) {
-      const slot = startSlot + i;
-      if (slot < TOTAL_SLOTS) {
-        deltas[slot] += deltaPerSlot;
-      }
+    case "ramp-up": {
+      // Linearly increasing weight; unnormalized = i+1, sum = n(n+1)/2
+      const unnorm = i + 1;
+      const sum = (n * (n + 1)) / 2;
+      return (unnorm * n) / sum;
+    }
+
+    case "delayed": {
+      // Near zero for first half, grows in second half
+      const t = n <= 1 ? 0 : i / (n - 1);
+      const raw = t < 0.5 ? 0.05 : 0.05 + (t - 0.5) * 3.8;
+      // Normalize: integrate raw over [0,1] ≈ 0.05*0.5 + (1/2)*3.8*0.5*0.5 = 0.025 + 0.475 = 0.5
+      // We'll compute the discrete sum and normalize
+      return raw;
+    }
+
+    case "peak-fade": {
+      // Rises then falls: sin(pi*t)
+      const t = n <= 1 ? 0.5 : i / (n - 1);
+      return Math.max(0, Math.sin(Math.PI * t));
+    }
+
+    case "recovery": {
+      // Logarithmic: large early gains, diminishing returns; weight = 1/(i+1)
+      // Normalize so sum = n: normFactor = n / H_n  where H_n = sum 1/k for k=1..n
+      let harmonic = 0;
+      for (let k = 1; k <= n; k++) harmonic += 1 / k;
+      return n / (harmonic * (i + 1));
     }
   }
+}
 
-  // Build running energy, sampled hourly (every 4 slots)
-  const points: EnergyPoint[] = [];
-  let current = scenario.startingEnergy;
+/**
+ * Apply cross-dimension modifiers to an energy delta.
+ * Low Physical reduces Mental recovery rate during rest events.
+ * Low energy on any dimension increases the magnitude of drain events.
+ */
+export function applyCrossDimensionModifier(
+  delta: number,
+  dimension: EnergyDimension,
+  currentEnergy: Record<EnergyDimension, number>,
+): number {
+  let modified = delta;
 
-  for (let slot = 0; slot < TOTAL_SLOTS; slot++) {
-    current = Math.min(100, Math.max(0, current + deltas[slot]));
-
-    if (slot % 4 === 3) {
-      // sample at end of each hour
-      const hourIndex = Math.floor(slot / 4); // 0–167
-      const day = Math.floor(hourIndex / 24);
-      const hour = hourIndex % 24;
-      const ampm = hour < 12 ? "am" : "pm";
-      const displayHour = hour === 0 ? 12 : hour > 12 ? hour - 12 : hour;
-      const label = hour % 6 === 0 ? `${DAY_NAMES[day]} ${displayHour}${ampm}` : "";
-      points.push({ slot, energy: Math.round(current * 10) / 10, label });
-    }
+  // Low Physical reduces Mental recovery (when Mental is being restored)
+  if (dimension === "mental" && delta > 0) {
+    const physRatio = currentEnergy.physical / 100;
+    // At 0% physical, mental recovery is 50% effective; linear interpolation
+    const physModifier = 0.5 + 0.5 * physRatio;
+    modified *= physModifier;
   }
 
-  return points;
-}
+  // When any dimension is below 20%, drains are 25% worse (stress spiral)
+  if (delta < 0) {
+    const anyLow = Object.values(currentEnergy).some((v) => v < 20);
+    if (anyLow) modified *= 1.25;
+  }
 
-/** Net weekly energy change relative to starting energy */
-export function netEnergyDelta(points: EnergyPoint[], startingEnergy: number): number {
-  if (points.length === 0) return 0;
-  return Math.round((points[points.length - 1]!.energy - startingEnergy) * 10) / 10;
-}
-
-/** Total scheduled minutes in a scenario */
-export function totalScheduledMinutes(scenario: Scenario): number {
-  return scenario.timeBlocks.reduce((sum, tb) => sum + tb.durationMinutes, 0);
-}
-
-/**
- * Converts a TimeBlock's day + startMinute into an ISO date-time string
- * using a fixed reference week (2024-01-07 = Sunday).
- */
-export function timeBlockToDateStr(day: number, minute: number): string {
-  const REF_SUNDAY_MS = Date.UTC(2024, 0, 7); // 2024-01-07 UTC
-  const totalMs = REF_SUNDAY_MS + day * 86400000 + minute * 60000;
-  const d = new Date(totalMs);
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const min = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}T${hh}:${min}:00Z`;
-}
-
-/**
- * Converts a FullCalendar event Date back to { day, startMinute, durationMinutes }.
- * FullCalendar with timeZone="UTC" passes Date objects whose UTC fields match the
- * display time, so we read UTC values consistently.
- */
-export function dateToTimeBlock(
-  start: Date,
-  end: Date,
-): { day: number; startMinute: number; durationMinutes: number } {
-  // With timeZone="UTC" FullCalendar uses UTC values for display times,
-  // so getUTCDay() gives us the correct weekday (0=Sun).
-  const day = start.getUTCDay();
-  const startMinute = start.getUTCHours() * 60 + start.getUTCMinutes();
-  const endMinute = end.getUTCHours() * 60 + end.getUTCMinutes();
-  // Handle midnight-crossing (end on next day)
-  const rawDuration = endMinute - startMinute;
-  const durationMinutes = rawDuration <= 0 ? rawDuration + 1440 : rawDuration;
-  return { day, startMinute, durationMinutes };
+  return modified;
 }

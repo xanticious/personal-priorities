@@ -1,61 +1,111 @@
-export interface AppData {
-  version: number; // schema version for future migrations
-  profiles: Profile[];
+export type EnergyDimension = "physical" | "mental" | "spiritual" | "social";
+
+export type TimeCurve = "burst" | "linear" | "ramp-up" | "delayed" | "peak-fade" | "recovery";
+
+export type DistributionSpec =
+  | { type: "gaussian"; mean: number; stddev: number }
+  | { type: "uniform"; min: number; max: number }
+  | { type: "skewedNormal"; mean: number; stddev: number; skewness: number }
+  | { type: "fixed"; value: number };
+
+export interface EnergyEffect {
+  dimension: EnergyDimension;
+  curve: TimeCurve;
+  rateDistribution: DistributionSpec; // units/hour; negative = drain, positive = restore
 }
 
-export interface Profile {
+export interface EventType {
   id: string;
   name: string;
-  categories: Category[];
-  priorities: Priority[];
-  scenarios: Scenario[];
-  createdAt: string; // ISO 8601
+  category: string;
+  priority: "critical" | "high" | "medium" | "low" | "system";
+  color: string; // hex
+  effects: EnergyEffect[];
+  defaultDuration: FuzzyDuration;
 }
 
-export interface Category {
+export interface FuzzyTime {
+  baseMins: number; // minutes from midnight
+  offsetDistribution: DistributionSpec; // random offset added to baseMins
+}
+
+export interface FuzzyDuration {
+  distribution: DistributionSpec; // total duration in minutes
+  minMins: number; // hard floor
+  maxMins: number; // hard ceiling
+}
+
+export type DayPattern =
+  | { type: "weekdays"; days: (0 | 1 | 2 | 3 | 4 | 5 | 6)[] }
+  | { type: "specificDate"; date: string } // ISO 8601
+  | { type: "nthWeekdayOfMonth"; n: number; weekday: 0 | 1 | 2 | 3 | 4 | 5 | 6 }
+  | {
+      type: "everyOtherWeekday";
+      weekday: 0 | 1 | 2 | 3 | 4 | 5 | 6;
+      startDate: string;
+    }
+  | { type: "monthlyOnce" }
+  | { type: "holiday" }
+  /** Each day has `probability` chance of matching (0–1). Resolved by PRNG per-day. */
+  | { type: "probabilisticDaily"; probability: number };
+
+export interface PlannedEvent {
+  id: string;
+  eventTypeId: string;
+  dayPattern: DayPattern;
+  plannedStart: FuzzyTime;
+  plannedDuration: FuzzyDuration;
+}
+
+export interface Deadline {
   id: string;
   name: string;
-  order: number;
+  dayPattern: DayPattern;
+  timeMins: number; // fixed time (minutes from midnight)
+  condition: DeadlineCondition;
+  penaltyScale: number; // 0.5–2.0
 }
 
-export type DayOfWeek = 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday
+export type DeadlineCondition =
+  | { type: "beAt"; eventTypeId: string }
+  | { type: "accumulatedHours"; eventTypeId: string; hours: number };
 
-export interface PrioritySchedule {
-  type: "single" | "recurring";
-  /** Days of the week this recurs on. Only meaningful when type is "recurring". */
-  days: DayOfWeek[];
-  /** Minutes from midnight (0–1439). Used as the starting time when auto-inserting. */
-  startMinute: number;
-  /** Duration in minutes for auto-inserted time blocks. */
-  durationMinutes: number;
-}
+// --- Simulation output ---
 
-export interface Priority {
+export interface ActualEvent {
   id: string;
-  name: string;
-  categoryId: string | null;
-  energyDelta: number; // -100 to +100 per hour of activity
-  // negative = draining, positive = restoring
-  energyLabel: "very-draining" | "draining" | "neutral" | "restoring" | "very-restoring";
-  order: number;
-  isPreloaded: boolean; // preloaded defaults can be renamed/deleted but flagged
-  schedule: PrioritySchedule;
+  eventTypeId: string;
+  dayIndex: number; // 0–364
+  startMins: number; // minutes from midnight
+  durationMins: number;
+  wasDelayed: boolean;
+  wasShortened: boolean;
+  wasSkipped: boolean;
 }
 
-export interface Scenario {
-  id: string;
-  name: string;
-  description: string;
-  type: "actual" | "desired";
-  startingEnergy: number; // 0–100, default 80
-  timeBlocks: TimeBlock[];
-  createdAt: string; // ISO 8601
+export interface SimulationConfig {
+  seed: number;
+  startingEnergy: Record<EnergyDimension, number>;
 }
 
-export interface TimeBlock {
-  id: string;
-  priorityId: string;
-  day: 0 | 1 | 2 | 3 | 4 | 5 | 6; // 0 = Sunday
-  startMinute: number; // minutes from midnight, multiple of 15
-  durationMinutes: number; // multiple of 15
+export interface SimulationResult {
+  config: SimulationConfig;
+  actualEvents: ActualEvent[];
+  // energyTrace[slotIndex][dimensionIndex] — 35,040 × 4
+  // slotIndex = dayIndex * 96 + quarterHourOfDay
+  energyTrace: number[][];
+  // plannedEnergyTrace — deterministic expected-value version of energy
+  plannedEnergyTrace: number[][];
+  stressEvents: ActualEvent[];
+  recoveryEvents: ActualEvent[];
+  missedDeadlines: { deadlineId: string; dayIndex: number }[];
+  summary: SimulationSummary;
+}
+
+export interface SimulationSummary {
+  burnoutDays: number[];
+  criticalLows: { dayIndex: number; dimension: EnergyDimension; minValue: number }[];
+  totalStressEvents: number;
+  totalMissedDeadlines: number;
+  weeklyBurnoutFrequency: number;
 }
